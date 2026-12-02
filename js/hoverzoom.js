@@ -382,8 +382,19 @@ var hoverZoom = {
             }`;
         document.head.appendChild(styleBlink);
 
+        // Page stylesheets (e.g. X/Twitter) can put CSS transitions on images/divs. Inside the viewer this
+        // animates every size change posViewer makes, so the sizes it measures lag behind the sizes it sets
+        // and each mouse move restarts the animation (viewer "twitches"). hz animates with jQuery, not CSS.
+        var styleNoTransition = document.createElement('style');
+        styleNoTransition.textContent = '#hzViewer, #hzViewer * { transition: none !important; }';
+        document.head.appendChild(styleNoTransition);
+
+        // inputs of the last completed layout pass, used by posViewer to skip redundant re-layouts
+        let lastLayout = {};
+
         // calculate optimal viewer position and size
-        function posViewer(position) {
+        // fromMouseMove: called from documentMouseMove; such calls are skipped when the layout inputs are unchanged
+        function posViewer(position, fromMouseMove) {
 
             imgSkipped = false
             imgError = false;
@@ -445,8 +456,9 @@ var hoverZoom = {
                 // this is looped 10x max just in case something goes wrong, to avoid freezing the process
                 let i = 0;
 
-                while (!viewerLocked && hz.hzViewer.height() > wndHeight - statusBarHeight - scrollBarHeight && i++ < 10) {
-                    imgFullSize.height(wndHeight - padding - statusBarHeight - scrollBarHeight - (hzAbove ? hzAboveHeight : 0) - (hzBelow ? hzBelowHeight : 0)).width('auto');
+                while (!viewerLocked && hz.hzViewer.height() > wndHeight - padding - statusBarHeight - scrollBarHeight && i++ < 10) {
+                    // only ever shrink here: enlarging past the current size made the viewer flip between two sizes
+                    imgFullSize.height(Math.min(imgFullSize.height(), wndHeight - padding - statusBarHeight - scrollBarHeight - (hzAbove ? hzAboveHeight : 0) - (hzBelow ? hzBelowHeight : 0))).width('auto');
                 }
 
                 if (hzCaptionMiscellaneous) {
@@ -528,6 +540,31 @@ var hoverZoom = {
                 loading = false;
                 imgFullSize.css({'background-image':''}); // remove background image displayed during loading
 
+                // Skip re-layout when nothing that affects it has changed since the last pass.
+                // posViewer is called on every mousemove, including synthetic ones (Chrome fires them
+                // after layout changes; plugins such as X/Twitter trigger them on every DOM mutation).
+                // Re-running the sizing logic with identical inputs is not always idempotent
+                // (caption measurement depends on the previous layout), which made the viewer
+                // flip between two sizes ("twitch") while the mouse was not moving.
+                {
+                    const media = imgFullSize[0];
+                    const layoutKey = [
+                        srcDetails.url,
+                        media.naturalWidth || media.videoWidth || 0,
+                        media.naturalHeight || media.videoHeight || 0,
+                        position.top, position.left,
+                        wndWidth, wndHeight, wndScrollLeft, wndScrollTop, zoom,
+                        viewerLocked, fullZoomKeyDown, hideKeyDown, zoomFactor,
+                        hzAbove ? hzAbove[0].textContent : '',
+                        hzBelow ? hzBelow[0].textContent : ''
+                    ].join('|');
+                    if (fromMouseMove && lastLayout.key === layoutKey && lastLayout.media === media &&
+                        lastLayout.viewer === hz.hzViewer[0] && lastLayout.options === options) {
+                        return;
+                    }
+                    lastLayout = { key: layoutKey, media: media, viewer: hz.hzViewer[0], options: options };
+                }
+
                 imgFullSize.width('auto').height('auto');
                 hz.hzViewer.width('auto').height('auto');
                 //hz.hzViewer.css('visibility', 'visible');
@@ -585,7 +622,9 @@ var hoverZoom = {
 
                 // height adjustment
                 if (!viewerLocked && hz.hzViewer.height() > wndHeight - padding - statusBarHeight - scrollBarHeight) {
-                    imgFullSize.height(wndHeight - padding - statusBarHeight - scrollBarHeight).width('auto');
+                    // only ever shrink here: the viewer can exceed the window because of captions/details
+                    // while the image itself is smaller than the available height
+                    imgFullSize.height(Math.min(imgFullSize.height(), wndHeight - padding - statusBarHeight - scrollBarHeight)).width('auto');
                 }
 
                 adjustCaptionMiscellaneousDetails();
@@ -1211,7 +1250,7 @@ var hoverZoom = {
                             loading = true;
                         }
                     } else {
-                        posViewer();
+                        posViewer(undefined, true);
                     }
                 }
             } else if (hz.currentLink) {

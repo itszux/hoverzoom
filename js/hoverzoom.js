@@ -1235,11 +1235,14 @@ var hoverZoom = {
                 return;
             }
             event.preventDefault();
+            // also stop page-defined custom context menus (e.g. X/Twitter) from opening
+            event.stopImmediatePropagation();
         }
 
         function middleMouseClickEvent(event) {
             if (event.button === 1 && preventDefaultAuxClick && !hideKeyDown) {
                 event.preventDefault();
+                event.stopImmediatePropagation();
             }
         }
 
@@ -1266,7 +1269,7 @@ var hoverZoom = {
         function mouseAction(mouseButtonKey, img, event) {
             preventDefaultMouseAction((imgFullSize || !hideKeyDown) ? true : false, mouseButtonKey);
             //prevent middle mouse button from firing when action key is used
-            if (event.button === 1) document.addEventListener("auxclick", middleMouseClickEvent);
+            if (event.button === 1) window.addEventListener("auxclick", middleMouseClickEvent, true);
             switch (mouseButtonKey) {
                 case options.actionKey:
                     actionKeyDown = true;
@@ -2642,7 +2645,6 @@ var hoverZoom = {
                     link.find('.hoverZoomLink').removeClass('hoverZoomLink');*/
 
                     showPageAction = true;
-
                     link.addClass('hoverZoomLink');
 
                     // Convert URL special characters
@@ -2760,11 +2762,10 @@ var hoverZoom = {
 
             $('img').filter(function () {
                 var _this = $(this);
-
                 // Only zoom jpg images, to prevent zooming on images that are part of the site design
-                if (this.src.toLowerCase().lastIndexOf('.jpg') != this.src.length - 4) {
-                    return false;
-                }
+                // if (this.src.toLowerCase().lastIndexOf('.jpg') != this.src.length - 4) {
+                //     return false;
+                // }
 
                 // Using _this.data('hoverZoomSrc') breaks some multi-frames sites (don't know why...)
                 if (_this.data().hoverZoomSrc) {
@@ -2777,21 +2778,21 @@ var hoverZoom = {
                 }
 
                 // Only images with a specified width, height, max-width or max-weight are processed.
-                var scaled = this.getAttribute('width') || this.getAttribute('height') ||
-                    this.style && (this.style.width || this.style.height || this.style.maxWidth || this.style.maxHeight);
-                if (!scaled) {
-                    scaled = scaled || _this.css('width') != '0px' || _this.css('height') != '0px' || _this.css('max-width') != 'none' || _this.css('max-height') != 'none';
-                }
-                return scaled;
+                // var scaled = this.getAttribute('width') || this.getAttribute('height') ||
+                //     this.style && (this.style.width || this.style.height || this.style.maxWidth || this.style.maxHeight);
+                // if (!scaled) {
+                //     scaled = scaled || _this.css('width') != '0px' || _this.css('height') != '0px' || _this.css('max-width') != 'none' || _this.css('max-height') != 'none';
+                // }
+                return this;
             }).one('mouseover.hoverZoom', function () {
                     var img = $(this),
                         widthAttr = parseInt(this.getAttribute('width') || this.style.width || this.style.maxWidth || img.css('width') || img.css('max-width')),
                         heightAttr = parseInt(this.getAttribute('height') || this.style.height || this.style.maxHeight || img.css('height') || img.css('max-height'));
 
                     // skip img if displayed size is above 300 x 300 px
-                    if (widthAttr > 300 || heightAttr > 300) {
-                        return;
-                    }
+                    // if (widthAttr > 300 || heightAttr > 300) {
+                    //     return;
+                    // }
 
                     if (document.body.querySelector('#hzDownscaled') !== null)
                         return;
@@ -2800,7 +2801,7 @@ var hoverZoom = {
                     hzDownscaled.on('load',function () {
                         setTimeout(function () {
                             // skip img if displayed size * 1.8 > natural size
-                            if (hzDownscaled.height() > heightAttr * 1.8 || hzDownscaled.width() > widthAttr * 1.8) {
+                            if (true) {
                                 var srcs = img.data().hoverZoomSrc || [];
                                 srcs.push(img.attr('src'));
                                 img.data().hoverZoomSrc = srcs;
@@ -2967,9 +2968,33 @@ var hoverZoom = {
             $(document).on('click', function() { prepareImgLinksAsync(); });
             $(document).mouseup(prepareImgLinksAsync);
 
-            $(document).contextmenu(documentContextMenu);
-            $(document).mousemove(documentMouseMove).mousedown(documentMouseDown).mouseleave(cancelSourceLoading);
-            $(document).on('mouseup', function(event) { documentMouseUp(event); })
+            // Mouse button handlers are registered in the capture phase on window so they run before
+            // page handlers. Sites like X/Twitter stop propagation / preventDefault on pointer & mouse
+            // events (custom context menus), which hid them from bubbling-phase document listeners.
+            // pointerdown/pointerup are used because preventDefault on pointerdown suppresses mousedown.
+            const lastPointerButtonHandled = { down: -1, up: -1 };
+            const isMousePointer = (e) => !e.pointerType || e.pointerType === 'mouse';
+            window.addEventListener('pointerdown', function(event) {
+                if (!isMousePointer(event)) return;
+                lastPointerButtonHandled.down = event.button;
+                documentMouseDown.call(document, event);
+            }, true);
+            window.addEventListener('mousedown', function(event) {
+                // skip if already handled by pointerdown
+                if (lastPointerButtonHandled.down === event.button) { lastPointerButtonHandled.down = -1; return; }
+                documentMouseDown.call(document, event);
+            }, true);
+            window.addEventListener('pointerup', function(event) {
+                if (!isMousePointer(event)) return;
+                lastPointerButtonHandled.up = event.button;
+                documentMouseUp.call(document, event);
+            }, true);
+            window.addEventListener('mouseup', function(event) {
+                if (lastPointerButtonHandled.up === event.button) { lastPointerButtonHandled.up = -1; return; }
+                documentMouseUp.call(document, event);
+            }, true);
+            window.addEventListener('contextmenu', documentContextMenu, true);
+            $(document).mousemove(documentMouseMove).mouseleave(cancelSourceLoading);
             $(document).keydown(documentOnKeyDown).keyup(documentOnKeyUp);
             window.addEventListener('wheel', documentOnMouseWheel, {passive: false});
             if (options.zoomVideos) {
